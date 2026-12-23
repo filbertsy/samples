@@ -2,14 +2,14 @@
 
 **Input:** `message.txt`  
 **Generated:** 2026-12-23  
-**Method:** static Python reproduction of the embedded string decoder. The input was not executed.
+**Method:** static Python inspection and reproduction of the embedded string decoder. The input was not executed.
 
-## Result
+## Recovery status
 
-- Recovered and substituted all **225/225** numeric `z(<number>)` string constants.
-- Identified a Roblox runtime-integrity checker and a second anti-tamper/library-integrity checker.
-- Identified the remaining loader as a custom virtual machine with encoded instruction/data blocks.
-- No runtime execution or Roblox session was used.
+- All **225/225** numeric `z(<number>)` string constants were decoded and substituted in the partial Lua artifact.
+- The runtime support and integrity-checking components are readable.
+- The custom loader and VM dispatcher are structurally identified.
+- The opaque program-data blocks and full instruction stream remain encoded. This is **not a complete devirtualization** and the partial Lua file is not runnable.
 
 ## Recovered components
 
@@ -27,22 +27,32 @@ A second component snapshots references to standard globals and library members,
 
 Failure messages include `Forest runtime integrity failure` and `Forest anti-tamper integrity check failed`.
 
-### 3. Loader and virtual machine
+### 3. Loader and virtual machine structure
 
-- `Bk` contains a Huffman/DEFLATE-style decompressor, including canonical Huffman code construction and length/distance tables.
-- `mV` decodes a custom two-byte character encoding using a seeded linear-congruential generator and byte transforms.
-- `uL` constructs a decoder/interpreter that consumes structured program data and dispatches numeric instruction identifiers through an opcode table.
-- The opcode validation table contains 52 entries. The loader also has data fields for codec/format selection, seed values, and binding metadata.
+The decoded source exposes these stages:
 
-Recovered string constants include labels for XOR, bit rotations, delta transforms, shuffling, RLE, LZ4, LZSS, DEFLATE, and LZMA variants, plus a VM requirement for `table.freeze`.
+- A DEFLATE-style decompressor with canonical Huffman code construction and length/distance decoding.
+- A custom two-byte character decoder seeded by a linear-congruential generator.
+- A base-85 decoder used by embedded data blocks.
+- A data validator that checks version markers, block counts, lengths, checksums, and per-block transforms before accepting the packed program.
+- A VM setup routine that builds an opcode dispatch table and then runs a fetch/decode/dispatch loop.
 
-These findings identify the loader architecture, but do **not** reconstruct the VM's complete instruction stream into ordinary Luau statements. The payload blocks remain encoded.
+The dispatcher has a **52-entry opcode map**. Its execution state includes instruction position, virtual stack operations, register/table storage, and a program counter. Handler bodies visible in the dispatcher include arithmetic, concatenation, comparisons, table/register operations, function invocation, and control-flow operations. The instruction identifiers are indirect and guarded by integrity checks.
 
-## Files
+The code also contains integrity checks over the opcode map and dispatch table during execution. A failed check routes to the VM's failure path.
 
-- `the-forest-decoded-partial.lua` — original structure retained, with all numeric `z(...)` string constants replaced by readable Lua strings. Opaque encoded blocks remain unchanged.
-- `the-forest-decoded-strings.txt` — complete recovered string table.
+### 4. What is not recovered
 
-## Limitations
+The VM's actual instruction stream is stored in opaque encoded data tables and transformed at runtime. The current artifact does not contain a trustworthy linear disassembly of that stream. Consequently, the original high-level Luau control flow and application behavior cannot yet be stated reliably.
 
-This is not a cleaned, runnable replacement. The VM instruction stream has not been fully decoded or devirtualized, control flow has not been reconstructed, and the output has not been tested in Roblox Studio. Do not execute the partial file.
+The recovered string labels for XOR, rotations, delta transforms, shuffling, RLE, LZ4, LZSS, DEFLATE, and LZMA identify codec/transform routines or options; they do not by themselves prove which sequence applies to each program block.
+
+## Artifacts
+
+- `the-forest-decoded-partial.lua` — original structure retained, with all numeric `z(...)` string constants replaced by readable Lua strings. Opaque program-data blocks remain unchanged.
+- `the-forest-decoded-strings.txt` — recovered string table.
+- `the-forest-analysis.md` — this report.
+
+## Safety and validation
+
+The obfuscated input was never executed. The partial Lua artifact has not been run in Roblox Studio and must not be treated as a cleaned replacement. No executable reconstruction of the opaque payload is included in this report.
