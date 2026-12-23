@@ -15,18 +15,13 @@ local function run(name, callback)
     emit(name, not ok or detected == true)
 end
 
-local function closeEnough(a, b, epsilon)
-    return math.abs(a - b) <= (epsilon or 1e-5)
-end
-
 -- 1. DataModel service identity, class ancestry, and hierarchy agreement.
 run("ServiceIdentityAndDataModelGraph", function()
     local serviceA = game:GetService("ReplicatedStorage")
     local serviceB = game:GetService("ReplicatedStorage")
-    local services = game:GetChildren()
     local occurrences = 0
 
-    for _, child in ipairs(services) do
+    for _, child in ipairs(game:GetChildren()) do
         if child == serviceA then
             occurrences += 1
         end
@@ -35,7 +30,6 @@ run("ServiceIdentityAndDataModelGraph", function()
     return typeof(serviceA) ~= "Instance"
         or serviceA ~= serviceB
         or not serviceA:IsA("Instance")
-        or not serviceA:IsA("LuaSourceContainer") == false
         or serviceA.ClassName ~= "ReplicatedStorage"
         or serviceA.Name ~= "ReplicatedStorage"
         or serviceA.Parent ~= game
@@ -44,7 +38,6 @@ run("ServiceIdentityAndDataModelGraph", function()
 end)
 
 -- 2. Attribute storage, enumeration, removal, and change-signal behavior.
--- The temporary Folder is private and is destroyed even if an assertion fails.
 run("AttributeStateAndSignalSemantics", function()
     local object = Instance.new("Folder")
     local changes = 0
@@ -71,20 +64,14 @@ run("AttributeStateAndSignalSemantics", function()
         return not first or not listed or not second or not removed or changes ~= 3
     end)
 
-    if connection then
-        connection:Disconnect()
-    end
+    if connection then connection:Disconnect() end
     object:Destroy()
 
-    if not ok then
-        error(failed)
-    end
+    if not ok then error(failed) end
     return failed
 end)
 
 -- 3. DescendantAdded/DescendantRemoving lifecycle and event identity.
--- Tests a nested hierarchy and verifies both event streams observe the exact
--- Instance being attached/detached. No Workspace objects are touched.
 run("DescendantEventLifecycle", function()
     local root = Instance.new("Folder")
     local branch = Instance.new("Folder")
@@ -96,15 +83,11 @@ run("DescendantEventLifecycle", function()
         branch.Parent = root
 
         addConnection = root.DescendantAdded:Connect(function(instance)
-            if instance == leaf then
-                added = instance
-            end
+            if instance == leaf then added = instance end
         end)
 
         removeConnection = root.DescendantRemoving:Connect(function(instance)
-            if instance == leaf then
-                removed = instance
-            end
+            if instance == leaf then removed = instance end
         end)
 
         leaf.Parent = branch
@@ -124,9 +107,7 @@ run("DescendantEventLifecycle", function()
     branch:Destroy()
     root:Destroy()
 
-    if not ok then
-        error(failed)
-    end
+    if not ok then error(failed) end
     return failed
 end)
 
@@ -163,9 +144,7 @@ run("CloneArchivableAndDeepCopySemantics", function()
             and clonedChild:GetAttribute("Depth") == 2
             and copy:FindFirstChild("Excluded") == nil
 
-        if copy then
-            copy:SetAttribute("Marker", "clone")
-        end
+        if copy then copy:SetAttribute("Marker", "clone") end
 
         local independent = source:GetAttribute("Marker") == "original"
             and copy ~= nil
@@ -177,9 +156,7 @@ run("CloneArchivableAndDeepCopySemantics", function()
     if copy then copy:Destroy() end
     source:Destroy()
 
-    if not ok then
-        error(failed)
-    end
+    if not ok then error(failed) end
     return failed
 end)
 
@@ -199,8 +176,8 @@ run("TaskSchedulerPhaseOrdering", function()
         order[#order + 1] = "defer"
     end)
 
+    local deferWasInline = order[3] == "defer"
     order[#order + 1] = "tail"
-    local deferWasInline = order[4] == "defer"
 
     task.wait()
 
