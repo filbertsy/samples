@@ -1,133 +1,213 @@
--- Lume environment conformance probes
--- Five independent, read-only checks. Each probe creates only local temporary
--- Instances/connections and cleans them up. A DTC result means the tested
--- Roblox behavior is missing or observably non-conformant.
+-- Lume | Advanced Roblox runtime conformance suite
+-- Exactly five independent behavioral probes. These are compatibility checks,
+-- not executor-specific fingerprints. Every probe uses private temporary data.
 
-local function report(testName, detected)
+local function emit(name, detected)
     if detected then
-        print("DTC = Detected | " .. testName)
+        print("DTC = Detected | " .. name)
     else
-        print("Pass = Passed the test | " .. testName)
+        print("Pass = Passed the test | " .. name)
     end
 end
 
-local function safely(testName, probe)
-    local ok, detected = pcall(probe)
-    report(testName, not ok or detected == true)
+local function run(name, callback)
+    local ok, detected = pcall(callback)
+    emit(name, not ok or detected == true)
 end
 
--- 1. Service identity and hierarchy semantics.
--- GetService must return the canonical service, and its parent/ancestry must
--- agree with the DataModel hierarchy.
-safely("CanonicalServiceAncestry", function()
-    local first = game:GetService("ReplicatedStorage")
-    local second = game:GetService("ReplicatedStorage")
-    return first ~= second
-        or first.Name ~= "ReplicatedStorage"
-        or first.Parent ~= game
-        or not first:IsDescendantOf(game)
+local function closeEnough(a, b, epsilon)
+    return math.abs(a - b) <= (epsilon or 1e-5)
+end
+
+-- 1. DataModel service identity, class ancestry, and hierarchy agreement.
+run("ServiceIdentityAndDataModelGraph", function()
+    local serviceA = game:GetService("ReplicatedStorage")
+    local serviceB = game:GetService("ReplicatedStorage")
+    local services = game:GetChildren()
+    local occurrences = 0
+
+    for _, child in ipairs(services) do
+        if child == serviceA then
+            occurrences += 1
+        end
+    end
+
+    return typeof(serviceA) ~= "Instance"
+        or serviceA ~= serviceB
+        or not serviceA:IsA("Instance")
+        or not serviceA:IsA("LuaSourceContainer") == false
+        or serviceA.ClassName ~= "ReplicatedStorage"
+        or serviceA.Name ~= "ReplicatedStorage"
+        or serviceA.Parent ~= game
+        or not serviceA:IsDescendantOf(game)
+        or occurrences ~= 1
 end)
 
--- 2. Instance ancestry and property-change signal semantics.
--- Uses private temporary Instances; no existing game objects are changed.
-safely("InstanceAncestryAndPropertySignal", function()
-    local folder = Instance.new("Folder")
-    local child = Instance.new("Folder")
-    local fired = false
+-- 2. Attribute storage, enumeration, removal, and change-signal behavior.
+-- The temporary Folder is private and is destroyed even if an assertion fails.
+run("AttributeStateAndSignalSemantics", function()
+    local object = Instance.new("Folder")
+    local changes = 0
+    local connection
 
-    local ok, result = pcall(function()
-        child.Parent = folder
-        local connection = child:GetPropertyChangedSignal("Name"):Connect(function()
-            fired = true
+    local ok, failed = pcall(function()
+        connection = object:GetAttributeChangedSignal("LumeProbe"):Connect(function()
+            changes += 1
         end)
 
-        child.Name = "LumeProbe"
-        local valid = child.Parent == folder
-            and child:IsDescendantOf(folder)
-            and fired == true
+        object:SetAttribute("LumeProbe", "alpha")
+        local first = object:GetAttribute("LumeProbe") == "alpha"
+        local listed = object:GetAttributes().LumeProbe == "alpha"
 
+        object:SetAttribute("LumeProbe", 37)
+        local second = object:GetAttribute("LumeProbe") == 37
+
+        object:SetAttribute("LumeProbe", nil)
+        local removed = object:GetAttribute("LumeProbe") == nil
+            and object:GetAttributes().LumeProbe == nil
+
+        task.wait()
+
+        return not first or not listed or not second or not removed or changes ~= 3
+    end)
+
+    if connection then
         connection:Disconnect()
-        return not valid
+    end
+    object:Destroy()
+
+    if not ok then
+        error(failed)
+    end
+    return failed
+end)
+
+-- 3. DescendantAdded/DescendantRemoving lifecycle and event identity.
+-- Tests a nested hierarchy and verifies both event streams observe the exact
+-- Instance being attached/detached. No Workspace objects are touched.
+run("DescendantEventLifecycle", function()
+    local root = Instance.new("Folder")
+    local branch = Instance.new("Folder")
+    local leaf = Instance.new("Folder")
+    local added, removed = nil, nil
+    local addConnection, removeConnection
+
+    local ok, failed = pcall(function()
+        branch.Parent = root
+
+        addConnection = root.DescendantAdded:Connect(function(instance)
+            if instance == leaf then
+                added = instance
+            end
+        end)
+
+        removeConnection = root.DescendantRemoving:Connect(function(instance)
+            if instance == leaf then
+                removed = instance
+            end
+        end)
+
+        leaf.Parent = branch
+        task.wait()
+
+        local addValid = added == leaf and leaf:IsDescendantOf(root)
+        leaf.Parent = nil
+        task.wait()
+
+        local removeValid = removed == leaf and not leaf:IsDescendantOf(root)
+        return not addValid or not removeValid
     end)
 
-    child:Destroy()
-    folder:Destroy()
+    if addConnection then addConnection:Disconnect() end
+    if removeConnection then removeConnection:Disconnect() end
+    leaf:Destroy()
+    branch:Destroy()
+    root:Destroy()
+
     if not ok then
-        error(result)
+        error(failed)
     end
-    return result
+    return failed
 end)
 
--- 3. RBXScriptSignal connection lifecycle.
--- A disconnected callback must not run, while a live callback must run once.
-safely("SignalConnectionLifecycle", function()
-    local bindable = Instance.new("BindableEvent")
-    local liveCalls = 0
-    local disconnectedCalls = 0
+-- 4. Clone/Archivable semantics, deep hierarchy preservation, and attribute
+-- independence. A non-Archivable child must be omitted from the clone.
+run("CloneArchivableAndDeepCopySemantics", function()
+    local source = Instance.new("Folder")
+    local included = Instance.new("Folder")
+    local excluded = Instance.new("Folder")
+    local copy
 
-    local ok, result = pcall(function()
-        local live = bindable.Event:Connect(function()
-            liveCalls += 1
-        end)
-        local dead = bindable.Event:Connect(function()
-            disconnectedCalls += 1
-        end)
+    local ok, failed = pcall(function()
+        source.Name = "LumeSource"
+        source:SetAttribute("Marker", "original")
 
-        dead:Disconnect()
-        bindable:Fire()
-        live:Disconnect()
+        included.Name = "Included"
+        included:SetAttribute("Depth", 2)
+        included.Parent = source
 
-        return liveCalls ~= 1 or disconnectedCalls ~= 0
+        excluded.Name = "Excluded"
+        excluded.Archivable = false
+        excluded.Parent = source
+
+        copy = source:Clone()
+
+        local clonedChild = copy and copy:FindFirstChild("Included")
+        local valid = copy ~= nil
+            and copy ~= source
+            and copy.Parent == nil
+            and copy.Name == source.Name
+            and copy:GetAttribute("Marker") == "original"
+            and clonedChild ~= nil
+            and clonedChild ~= included
+            and clonedChild:GetAttribute("Depth") == 2
+            and copy:FindFirstChild("Excluded") == nil
+
+        if copy then
+            copy:SetAttribute("Marker", "clone")
+        end
+
+        local independent = source:GetAttribute("Marker") == "original"
+            and copy ~= nil
+            and copy:GetAttribute("Marker") == "clone"
+
+        return not valid or not independent
     end)
 
-    bindable:Destroy()
+    if copy then copy:Destroy() end
+    source:Destroy()
+
     if not ok then
-        error(result)
+        error(failed)
     end
-    return result
+    return failed
 end)
 
--- 4. CFrame basis-vector and round-trip consistency.
--- Checks engine-style rigid transform composition without relying on a
--- hard-coded floating-point representation.
-safely("CFrameRigidTransformConsistency", function()
-    local a = CFrame.new(3, -2, 7) * CFrame.Angles(0.37, -1.1, 0.62)
-    local point = Vector3.new(1.25, -4.5, 2.75)
-    local roundTrip = a:PointToObjectSpace(a:PointToWorldSpace(point))
-    local right, up, back = a.RightVector, a.UpVector, a.ZVector
-    local tolerance = 1e-4
+-- 5. Scheduler phase ordering. task.spawn must begin its callback before
+-- returning; task.defer must not run inline and must run after the current
+-- thread yields. No wall-clock thresholds or random values are used.
+run("TaskSchedulerPhaseOrdering", function()
+    local order = {}
 
-    local function near(x, y)
-        return math.abs(x - y) <= tolerance
-    end
+    task.spawn(function()
+        order[#order + 1] = "spawn"
+    end)
 
-    local basisValid = near(right:Dot(up), 0)
-        and near(right:Dot(back), 0)
-        and near(up:Dot(back), 0)
-        and near(right.Magnitude, 1)
-        and near(up.Magnitude, 1)
-        and near(back.Magnitude, 1)
-
-    local roundTripValid = (roundTrip - point).Magnitude <= tolerance
-    return not basisValid or not roundTripValid
-end)
-
--- 5. task.defer scheduler ordering.
--- Deferred work must not execute inline, and must execute after the current
--- thread yields. This probe does not wait on wall-clock time.
-safely("DeferredTaskScheduling", function()
-    local state = 0
-    local completed = false
+    order[#order + 1] = "sync"
 
     task.defer(function()
-        if state == 1 then
-            completed = true
-        end
+        order[#order + 1] = "defer"
     end)
 
-    -- If defer ran synchronously, this assignment happens too late.
-    state = 1
+    order[#order + 1] = "tail"
+    local deferWasInline = order[4] == "defer"
+
     task.wait()
 
-    return not completed
+    return order[1] ~= "spawn"
+        or order[2] ~= "sync"
+        or order[3] ~= "tail"
+        or deferWasInline
+        or order[4] ~= "defer"
+        or #order ~= 4
 end)
